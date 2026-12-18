@@ -1,0 +1,46 @@
+[project]
+name = "geneprot"
+version = "0.2.0"
+description = "Durable API and worker for the GeneProt research application"
+readme = "docs/development.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi==0.116.1",
+  "httpx==0.28.1",
+  "pydantic==2.11.7",
+  "pydantic-settings==2.10.1",
+  "python-multipart==0.0.20",
+  "uvicorn[standard]==0.35.0",
+]
+
+[project.scripts]
+geneprot-api = "geneprot.app:main"
+geneprot-worker = "geneprot_worker.worker:main"
+
+[dependency-groups]
+dev = [
+  "pytest==8.4.1",
+  "pytest-timeout==2.4.0",
+  "ruff==0.12.5",
+]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["services/api/geneprot", "services/worker/geneprot_worker"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+pythonpath = ["services/api", "services/worker"]
+testpaths = ["services/api/tests", "services/worker/tests"]
+timeout = 30
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["services/api", "services/worker"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]

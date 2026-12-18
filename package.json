@@ -1,0 +1,24 @@
+{
+  "name": "geneprot",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Local-first, provenance-aware research interface for the GeneProt glioma variant workflow.",
+  "packageManager": "pnpm@11.19.0",
+  "engines": {
+    "node": ">=22 <25",
+    "pnpm": ">=11 <12"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "test": "pnpm --recursive --if-present test",
+    "lint": "pnpm --recursive --if-present lint",
+    "typecheck": "pnpm --recursive --if-present typecheck",
+    "build": "pnpm --recursive --if-present build",
+    "e2e": "playwright test",
+    "check:client": "node scripts/check-client-maps.mjs",
+    "report:bundles": "node scripts/bundle-report.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

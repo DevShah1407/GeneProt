@@ -1,0 +1,49 @@
+# Runtime data
+runtime/
+fixtures/archived/
+references/
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*client_secret*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+.uv-cache/
+
+# JavaScript
+node_modules/
+.next/
+.next-e2e/
+.next-screenshots/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# Generated reports and screenshots
+reports/
+.impeccable/review/
+.impeccable/build/
+.impeccable/mocks/
+
+# Local design engine cache
+work/
+
+# Inline execution ledger and review packages
+.superpowers/
+
+# System files
+.DS_Store

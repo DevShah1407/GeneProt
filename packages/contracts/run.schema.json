@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geneprot.local/schemas/run.schema.json",
+  "title": "GeneProt run",
+  "description": "Shared, source-explicit lifecycle contract. Archived and live results are never interchangeable.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "sourceState",
+    "status",
+    "scientificProfile",
+    "stages",
+    "knownIssues"
+  ],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "sourceState": {"$ref": "#/$defs/sourceState"},
+    "status": {"$ref": "#/$defs/runStatus"},
+    "displayName": {"type": "string"},
+    "sampleId": {"type": ["string", "null"]},
+    "scientificProfile": {
+      "enum": ["notebook-v2-archived", "notebook-v2-compat"]
+    },
+    "declaredAssembly": {"type": ["string", "null"]},
+    "detectedAssembly": {"type": ["string", "null"]},
+    "stages": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/stage"}
+    },
+    "knownIssues": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"},
+    "completedAt": {"type": ["string", "null"], "format": "date-time"}
+  },
+  "$defs": {
+    "sourceState": {
+      "enum": ["archived_demo", "live_run", "test_fixture"]
+    },
+    "runStatus": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "partial",
+        "failed",
+        "cancelled",
+        "dependency_unavailable"
+      ]
+    },
+    "stageStatus": {
+      "enum": [
+        "pending",
+        "queued",
+        "claimed",
+        "running",
+        "completed",
+        "failed",
+        "interrupted",
+        "cancelling",
+        "cancelled",
+        "dependency_unavailable",
+        "not_applicable"
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "status", "attemptCount", "message"],
+      "properties": {
+        "key": {
+          "enum": [
+            "validate",
+            "mutation_context",
+            "snpeff",
+            "carbon",
+            "join",
+            "enrichment",
+            "interactions",
+            "report"
+          ]
+        },
+        "status": {"$ref": "#/$defs/stageStatus"},
+        "attemptCount": {"type": "integer", "minimum": 0},
+        "message": {"type": "string"},
+        "failureCode": {"type": ["string", "null"]},
+        "startedAt": {"type": ["string", "null"], "format": "date-time"},
+        "completedAt": {"type": ["string", "null"], "format": "date-time"}
+      }
+    }
+  }
+}

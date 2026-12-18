@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#ebe7dc"/>
+  <rect x="44" y="44" width="1112" height="542" fill="#f7f4ec" stroke="#272d2b"/>
+  <rect x="44" y="44" width="238" height="542" fill="#202725"/>
+  <path d="M105 102v96M201 102v96M105 126h48l48 24M105 174h48l48-24" fill="none" stroke="#f7f4ec" stroke-width="5"/>
+  <circle cx="153" cy="150" r="7" fill="#d39b42"/>
+  <text x="354" y="235" fill="#173f3b" font-family="Arial,sans-serif" font-size="104" font-weight="700">GeneProt</text>
+  <text x="360" y="308" fill="#272d2b" font-family="Arial,sans-serif" font-size="31">INSPECTABLE VARIANT EVIDENCE</text>
+  <line x1="360" y1="392" x2="1050" y2="392" stroke="#82908b"/>
+  <text x="360" y="452" fill="#272d2b" font-family="monospace" font-size="25">23  →  21  →  7  →  5  →  2</text>
+  <text x="360" y="514" fill="#9b6325" font-family="monospace" font-size="18">PROVISIONAL RESEARCH OUTPUT</text>
+</svg>
