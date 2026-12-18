@@ -27,7 +27,7 @@ if (process.env.GENEPROT_JAVA_BIN_DIR) {
 }
 const localPython = process.env.GENEPROT_PYTHON;
 const pythonService = (module, entryPoint) => localPython
-  ? {command: resolve(repositoryRoot, localPython), args: ["-m", module]}
+  ? {command: resolve(repositoryRoot, localPython), args: ["-c", `from ${module} import main; main()`]}
   : {command: "uv", args: ["run", entryPoint]};
 
 const services = [
