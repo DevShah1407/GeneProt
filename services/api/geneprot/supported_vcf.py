@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
+from geneprot.scientific_assets import require_local_file
 from geneprot.vcf import _canonical_assembly
 
 _SAMPLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
@@ -184,10 +185,17 @@ def validate_supported_vcf(
             sample_ids=sample_ids,
         )
     try:
-        if not fasta_path.is_file():
-            raise FileNotFoundError
+        require_local_file(fasta_path)
+        require_local_file(Path(f"{fasta_path}.fai"))
         reference = IndexedFasta(fasta_path)
-    except (OSError, UnicodeError, ValueError):
+    except FileNotFoundError:
+        return _rejected("reference_unavailable", "The local GRCh38 FASTA or its index is missing")
+    except OSError as error:
+        return _rejected(
+            "reference_unavailable",
+            f"Could not access the indexed GRCh38 FASTA: {error.strerror or str(error)}",
+        )
+    except (UnicodeError, ValueError):
         return _rejected(
             "reference_unavailable", "The indexed local GRCh38 FASTA is unavailable or invalid"
         )

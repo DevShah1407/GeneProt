@@ -8,6 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from geneprot.scientific_assets import require_local_file
 from geneprot.scientific_profiles import SIGPROFILER_COMMIT, SIGPROFILER_PACKAGE_VERSION
 
 CORRECTED_GRCH38_MD5 = {
@@ -54,6 +55,7 @@ def configured_assets() -> tuple[Path, Path]:
 def verify_assets(python: Path, root: Path) -> dict[str, object]:
     if not python.is_file() or not root.is_dir():
         raise RuntimeError("isolated SigProfiler interpreter or GRCh38 reference root is missing")
+    require_local_file(python)
     identity_script = (
         "import importlib.metadata as m,json; "
         "d=m.distribution('SigProfilerMatrixGenerator'); "
@@ -81,13 +83,16 @@ def verify_assets(python: Path, root: Path) -> dict[str, object]:
         )
     if package["checksums"] != CORRECTED_GRCH38_MD5:
         raise RuntimeError("isolated SigProfiler corrected-GRCh38 checksum table differs from pin")
+    paths = {chrom: root / "tsb" / "GRCh38" / f"{chrom}.txt" for chrom in CORRECTED_GRCH38_MD5}
+    for chrom, path in paths.items():
+        try:
+            require_local_file(path)
+        except FileNotFoundError as error:
+            raise RuntimeError(f"verified GRCh38 chromosome asset missing: {chrom}") from error
     actual: dict[str, str] = {}
     for chrom, expected in CORRECTED_GRCH38_MD5.items():
-        path = root / "tsb" / "GRCh38" / f"{chrom}.txt"
-        if not path.is_file():
-            raise RuntimeError(f"verified GRCh38 chromosome asset missing: {chrom}")
         digest = hashlib.md5()
-        with path.open("rb") as handle:
+        with paths[chrom].open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         actual[chrom] = digest.hexdigest()

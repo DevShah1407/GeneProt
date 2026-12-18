@@ -35,6 +35,7 @@ from geneprot_worker.adapters import (
     select_enrichment_genes,
     write_csv,
 )
+from geneprot_worker.carbon_assets import CARBON_BASE_TOKENIZER, cached_base_tokenizer_revision
 from geneprot_worker.manifests import StageManifest
 from geneprot_worker.sigprofiler_profile import configured_assets, verify_assets
 
@@ -411,6 +412,10 @@ def _research_carbon_variants(path: Path) -> Iterator[tuple[str, int, str, str]]
 
 
 def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict, dict, str]:
+    tokenizer_revision = cached_base_tokenizer_revision()
+    # The upstream tokenizer itself loads Qwen without passing local_files_only.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+
     import numpy as np  # type: ignore[import-not-found]
     import torch  # type: ignore[import-not-found]
     from transformers import (  # type: ignore[import-not-found]
@@ -519,6 +524,7 @@ def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict,
         {
             "Carbon-500M": "HuggingFaceBio/Carbon-500M",
             "Carbon-500M_revision": os.environ["GENEPROT_CARBON_MODEL_REVISION"],
+            CARBON_BASE_TOKENIZER: tokenizer_revision,
             "torch": package_version("torch"),
             "transformers": package_version("transformers"),
             "bionumpy": package_version("bionumpy"),

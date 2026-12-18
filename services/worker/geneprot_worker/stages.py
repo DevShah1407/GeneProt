@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from geneprot.scientific_assets import require_local_file
 from geneprot.scientific_profiles import NOTEBOOK_PROFILE, RESEARCH_PROFILE, SIGPROFILER_PROFILE
+from geneprot_worker.carbon_assets import cached_base_tokenizer_revision
 from geneprot_worker.sigprofiler_profile import configured_assets, verify_assets
 
 
@@ -98,6 +100,12 @@ def _indexed_fasta_missing(missing: list[str]) -> None:
         index = Path(f"{configured}.fai")
         if not index.is_file():
             missing.append("GRCh38 FASTA index (.fai) is missing")
+        else:
+            for path in (Path(configured), index):
+                try:
+                    require_local_file(path)
+                except OSError as error:
+                    missing.append(error.strerror or str(error))
 
 
 @lru_cache(maxsize=8)
@@ -220,8 +228,18 @@ def _carbon_dependencies() -> DependencyReport:
             )
         ):
             missing.append("Carbon model weights are missing")
+        for path in sorted(model.iterdir()):
+            if path.is_file() and path.suffix in {".json", ".py", ".safetensors", ".bin"}:
+                try:
+                    require_local_file(path)
+                except OSError as error:
+                    missing.append(error.strerror or str(error))
     if not os.getenv("GENEPROT_CARBON_MODEL_REVISION"):
         missing.append("Carbon model revision (GENEPROT_CARBON_MODEL_REVISION is unset)")
+    try:
+        cached_base_tokenizer_revision()
+    except OSError as error:
+        missing.append(str(error))
     return DependencyReport.missing(*missing) if missing else DependencyReport.available()
 
 
