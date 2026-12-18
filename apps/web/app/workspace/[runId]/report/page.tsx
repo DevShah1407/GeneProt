@@ -9,7 +9,7 @@ export const metadata = {title: "Research report"};
 
 export default async function ReportPage({params}: {params: Promise<{runId: string}>}) {
   const {runId} = await params;
-  const variantQuery = new URLSearchParams({page: "1", page_size: "100", sort: "source", subset: "complete"});
+  const variantQuery = new URLSearchParams({page: "1", page_size: "6", sort: "score_desc", subset: "complete"});
   const [runResult, variantsResult, enrichment, interactions] = await Promise.all([
     getRun(runId),
     getVariants(runId, variantQuery),
@@ -24,9 +24,7 @@ export default async function ReportPage({params}: {params: Promise<{runId: stri
   const run = runResult.run;
   const archived = run.sourceState === "archived_demo";
   const variants = variantsResult.ok ? variantsResult.page.items : [];
-  const rankedVariants = variants
-    .filter((variant) => variant.embeddingDistance !== null)
-    .sort((left, right) => (right.embeddingDistance ?? 0) - (left.embeddingDistance ?? 0));
+  const rankedVariants = variants.filter((variant) => variant.embeddingDistance !== null);
   const significantTerms = enrichment?.items.filter((term) => term.isSignificant) ?? [];
   const stageCompleted = (key: string) => archived || run.stages.some((stage) => stage.key === key && stage.status === "completed");
   const stageCount = (key: string, count: number) => stageCompleted(key) ? String(count) : "—";
@@ -96,14 +94,14 @@ export default async function ReportPage({params}: {params: Promise<{runId: stri
         <section className="report-section report-grid">
           <div>
             <div className="report-section-heading"><span>02</span><div><p className="eyebrow">Variant evidence</p><h2>Highest recorded distances</h2></div></div>
-            {variantsResult.ok ? (
+            {rankedVariants.length ? (
               <table>
                 <thead><tr><th>Gene</th><th>Change</th><th>Impact</th><th>Distance</th></tr></thead>
-                <tbody>{rankedVariants.slice(0, 6).map((variant) => (
+                <tbody>{rankedVariants.map((variant) => (
                   <tr key={variant.variantId}><td>{variant.gene ?? "Not recorded"}</td><td>{variant.proteinChange ?? `${variant.chrom}:${variant.position}`}</td><td>{variant.impact ?? "Not recorded"}</td><td>{variant.embeddingDistance?.toFixed(4) ?? "Not scored"}</td></tr>
                 ))}</tbody>
               </table>
-            ) : <p className="report-unavailable">Variant evidence unavailable. No archived rows were substituted.</p>}
+            ) : variantsResult.ok ? <p>No embedding distances were recorded.</p> : <p className="report-unavailable">Variant evidence unavailable. No archived rows were substituted.</p>}
           </div>
           <div>
             <div className="report-section-heading"><span>03</span><div><p className="eyebrow">Functional evidence</p><h2>Enrichment summary</h2></div></div>

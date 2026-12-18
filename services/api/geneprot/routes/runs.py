@@ -12,6 +12,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from geneprot.repository import (
@@ -181,10 +182,10 @@ async def create_run(
             status_code=422,
             detail={"code": "unsupported_build", "message": "Research analysis requires GRCh38"},
         )
-    if research and not (file.filename or "").lower().endswith(".vcf"):
+    if research and not (file.filename or "").lower().endswith((".vcf", ".vcf.gz", ".vcf.bgz")):
         raise HTTPException(
             status_code=422,
-            detail={"code": "unsupported_file_type", "message": "Upload an uncompressed .vcf file"},
+            detail={"code": "unsupported_file_type", "message": "Upload .vcf, .vcf.gz or .vcf.bgz"},
         )
     upload_limit = (
         min(settings.max_upload_bytes, MAX_SUPPORTED_BYTES)
@@ -199,7 +200,8 @@ async def create_run(
         )
     reference_sha256 = None
     if research:
-        checked = validate_supported_vcf(
+        checked = await run_in_threadpool(
+            validate_supported_vcf,
             content,
             selected_sample=sample_id,
             fasta_path=Path(os.getenv("GENEPROT_REFERENCE_FASTA", "")),

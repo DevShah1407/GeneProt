@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ from geneprot.scientific_profiles import (
     SIGPROFILER_PROFILE,
     input_provenance,
 )
-from geneprot.supported_vcf import validate_supported_vcf
+from geneprot.supported_vcf import IndexedFasta, validate_supported_vcf
 from geneprot.vcf import validate_vcf
 from geneprot_worker.adapters import (
     NOTEBOOK_CSV_FIELDS,
@@ -124,15 +125,16 @@ def _run_validate(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dic
     upload = Path(context["upload_path"])
     if not upload.is_file():
         raise RuntimeError("immutable run upload is missing")
+    upload_bytes = upload.read_bytes()
     if (
         context.get("input_sha256")
-        and hashlib.sha256(upload.read_bytes()).hexdigest() != context["input_sha256"]
+        and hashlib.sha256(upload_bytes).hexdigest() != context["input_sha256"]
     ):
         raise RuntimeError("immutable run upload hash does not match the run record")
     validated = attempt_dir / "validated.vcf"
     if context["scientific_profile"] == RESEARCH_PROFILE:
         checked = validate_supported_vcf(
-            upload.read_bytes(),
+            upload_bytes,
             selected_sample=context["selected_sample"],
             fasta_path=Path(os.environ["GENEPROT_REFERENCE_FASTA"]),
         )
@@ -152,6 +154,8 @@ def _run_validate(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dic
             "omitted_nocall_count": checked.omitted_nocall_count,
             "sample_ids": checked.sample_ids,
             "selected_sample": checked.selected_sample,
+            "sites_only": not checked.sample_ids,
+            "upload_encoding": "gzip" if upload_bytes.startswith(b"\x1f\x8b") else "plain",
             "input_sha256": context["input_sha256"],
             "projected_sha256": hashlib.sha256(checked.projected_vcf).hexdigest(),
             "reference_sha256": checked.reference_sha256,
@@ -393,8 +397,20 @@ def _carbon_window(sequence: str, ref: str, alt: str, *, corrected: bool) -> tup
     return "<dna>" + sequence, "<dna>" + sequence[:30] + alt + sequence[31:]
 
 
+_CARBON_BATCH_SIZE = 32
+
+
+def _research_carbon_variants(path: Path) -> Iterator[tuple[str, int, str, str]]:
+    """Read the validated site's sequence fields with or without sample columns."""
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            if line.startswith("#"):
+                continue
+            chrom, position, _id, ref, alt, _rest = line.rstrip("\n").split("\t", 5)
+            yield chrom, int(position) - 1, ref, alt
+
+
 def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict, dict, str]:
-    import bionumpy as bnp  # type: ignore[import-not-found]
     import numpy as np  # type: ignore[import-not-found]
     import torch  # type: ignore[import-not-found]
     from transformers import (  # type: ignore[import-not-found]
@@ -403,33 +419,53 @@ def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict,
     )
 
     model_path = os.environ["GENEPROT_CARBON_MODEL_PATH"]
-    variants = bnp.open(
-        str(_upstream(context, "validated-vcf")), buffer_type=bnp.io.VCFBuffer
-    ).read()
-    reference = bnp.open_indexed(os.environ["GENEPROT_REFERENCE_FASTA"])
+    corrected = context.get("scientific_profile") == RESEARCH_PROFILE
+    variants_path = _upstream(context, "validated-vcf")
+    fasta_path = Path(os.environ["GENEPROT_REFERENCE_FASTA"])
+    indexed_reference = IndexedFasta(fasta_path) if corrected else None
+    if corrected:
+        sites = _research_carbon_variants(variants_path)
+        legacy_reference = None
+    else:
+        import bionumpy as bnp  # type: ignore[import-not-found]
+
+        legacy_reference = bnp.open_indexed(str(fasta_path))
+        variants = bnp.open(str(variants_path), buffer_type=bnp.io.VCFBuffer).read()
+        sites = (
+            (
+                str(variant.chromosome),
+                int(variant.position),
+                str(variant.ref_seq).strip().upper(),
+                str(variant.alt_seq).strip().upper(),
+            )
+            for variant in variants
+        )
     eligible: list[dict[str, Any]] = []
     reference_sequences: list[str] = []
     alternate_sequences: list[str] = []
     flank = 30
-    for variant in variants:
-        chromosome = str(variant.chromosome)
-        ref = str(variant.ref_seq).strip().upper()
-        alt = str(variant.alt_seq).strip().upper()
+    for chromosome, zero_based_position, ref, alt in sites:
         if len(ref) != 1 or len(alt) != 1:
             continue
-        corrected = context.get("scientific_profile") == RESEARCH_PROFILE
-        position = int(variant.position) if corrected else int(variant.position) - 1
+        position = zero_based_position if corrected else zero_based_position - 1
         start, end = max(0, position - flank), position + 1 + flank
-        sequence = reference[chromosome.removeprefix("chr")][start:end].to_string().upper()
-        if len(sequence) != 2 * flank + 1:
-            continue
+        if indexed_reference is not None:
+            contig_length = indexed_reference.contig_length(chromosome)
+            if position < flank or end > contig_length:
+                continue
+            sequence = indexed_reference.sequence(chromosome, start + 1, end - start)
+        else:
+            contig = legacy_reference[chromosome.removeprefix("chr")]
+            sequence = contig[start:end].to_string().upper()
+            if len(sequence) != 2 * flank + 1:
+                continue
         ref_window, alt_window = _carbon_window(sequence, ref, alt, corrected=corrected)
         reference_sequences.append(ref_window)
         alternate_sequences.append(alt_window)
         eligible.append(
             {
                 "chrom": chromosome,
-                "position": int(variant.position),
+                "position": zero_based_position,
                 "ref": ref,
                 "alt": alt,
             }
@@ -455,7 +491,17 @@ def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict,
             output = model(**tokens, output_hidden_states=True)
         return output.hidden_states[-1][:, 1:, :].mean(dim=1)
 
-    if eligible:
+    if corrected:
+        delta_array = np.empty((len(eligible), 1024), dtype=np.float32)
+        for start in range(0, len(eligible), _CARBON_BATCH_SIZE):
+            stop = start + _CARBON_BATCH_SIZE
+            alternate = embed(alternate_sequences[start:stop])
+            reference = embed(reference_sequences[start:stop])
+            delta = (alternate - reference).float().cpu().numpy()
+            if delta.shape != delta_array[start:stop].shape:
+                raise RuntimeError(f"Carbon produced {tuple(delta.shape)}, expected N-by-1024")
+            delta_array[start:stop] = delta
+    elif eligible:
         delta_array = (embed(alternate_sequences) - embed(reference_sequences)).cpu().numpy()
     else:
         delta_array = np.empty((0, 1024), dtype=float)
@@ -463,7 +509,7 @@ def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict,
         raise RuntimeError(f"Carbon produced {tuple(delta_array.shape)}, expected N-by-1024")
     scores_path = attempt_dir / "carbon-scores.json"
     embeddings_path = attempt_dir / "carbon-delta-embeddings.npy"
-    _json_file(scores_path, carbon_score_records(eligible, delta_array.tolist()))
+    _json_file(scores_path, carbon_score_records(eligible, delta_array))
     np.save(embeddings_path, delta_array)
     return (
         [
@@ -487,8 +533,14 @@ def _run_carbon(context: dict[str, Any], attempt_dir: Path) -> tuple[list, dict,
             "distance": "L2",
             "eligible_snv_count": len(eligible),
             "embedding_shape": [len(eligible), 1024],
-            "coordinate_defect_preserved": context.get("scientific_profile") != RESEARCH_PROFILE,
-            "reference_contig_alias": "strip_chr_prefix_for_Ensembl_FASTA_lookup",
+            "coordinate_defect_preserved": not corrected,
+            "reference_contig_alias": (
+                "validated_indexed_GRCh38_contig_aliases"
+                if corrected
+                else "strip_chr_prefix_for_Ensembl_FASTA_lookup"
+            ),
+            **({"inference_batch_size": _CARBON_BATCH_SIZE} if corrected else {}),
+            **({"vcf_reader": "validated site columns"} if corrected else {}),
         },
         (
             "GRCh38 (REF-validated; no liftover)"

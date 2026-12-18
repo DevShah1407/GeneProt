@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import {ConnectedVariantCharts} from "@/components/charts/connected-variant-charts";
 import {AnalysisShell} from "@/components/workspace/analysis-shell";
 import {RunUnavailable} from "@/components/workspace/run-unavailable";
@@ -8,10 +10,11 @@ export const metadata = {title: "Variant landscape"};
 
 export default async function MutationContextPage({params, searchParams}: {
   params: Promise<{runId: string}>;
-  searchParams: Promise<{variant?: string}>;
+  searchParams: Promise<{variant?: string; page?: string}>;
 }) {
   const [{runId}, query] = await Promise.all([params, searchParams]);
-  const variantQuery = new URLSearchParams({page: "1", page_size: "100", subset: "complete", sort: "source"});
+  const page = query.page && /^[1-9]\d{0,2}$/.test(query.page) ? query.page : "1";
+  const variantQuery = new URLSearchParams({page, page_size: "100", subset: "complete", sort: "source"});
   const [runResult, variantsResult] = await Promise.all([getRun(runId), getVariants(runId, variantQuery)]);
   if (!runResult.ok) return <RunUnavailable reason={runResult.reason} />;
   const mutationArtifacts = runResult.run.artifacts.filter((artifact) => artifact.stageKey === "mutation_context" && (
@@ -34,7 +37,16 @@ export default async function MutationContextPage({params, searchParams}: {
           </details>
         </> : <StageUnavailable run={runResult.run} stageKey="mutation_context" />}
       </section> : null}
-      {variantsResult.ok ? <ConnectedVariantCharts variants={variantsResult.page.items} initialVariantId={query.variant} selectionCutoff={runResult.run.sourceState === "archived_demo" ? 2.6449 : undefined} /> : <p className="analysis-unavailable">Joined variant charts are unavailable for this run. Independently completed mutation-context artifacts remain above; no archived variants were substituted.</p>}
+      {variantsResult.ok ? <>
+        {variantsResult.page.pages > 1 ? <nav className="table-pagination" aria-label="Landscape pages">
+          <span>Page {variantsResult.page.page} of {variantsResult.page.pages} · {variantsResult.page.items.length} of {variantsResult.page.total} variants in these charts</span>
+          <div>
+            {variantsResult.page.page > 1 ? <Link href={`?page=${variantsResult.page.page - 1}`}>Previous</Link> : null}
+            {variantsResult.page.page < variantsResult.page.pages ? <Link href={`?page=${variantsResult.page.page + 1}`}>Next</Link> : null}
+          </div>
+        </nav> : null}
+        <ConnectedVariantCharts variants={variantsResult.page.items} initialVariantId={query.variant} selectionCutoff={runResult.run.sourceState === "archived_demo" ? 2.6449 : undefined} />
+      </> : <p className="analysis-unavailable">Joined variant charts are unavailable for this run. Independently completed mutation-context artifacts remain above; no archived variants were substituted.</p>}
     </AnalysisShell>
   );
 }

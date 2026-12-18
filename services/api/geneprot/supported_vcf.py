@@ -1,18 +1,24 @@
-"""Narrow, reference-checked GRCh38 VCF contract for research-grch38-v1."""
+"""Bounded, reference-checked GRCh38 VCF ingestion and sample projection."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import re
+import zlib
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
+
+from geneprot.vcf import _canonical_assembly
 
 _SAMPLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 _BASES = re.compile(r"^[ACGT]+$", re.IGNORECASE)
 _CONTIGS = {str(number) for number in range(1, 23)} | {"X", "Y", "M", "MT"}
-MAX_SUPPORTED_BYTES = 1024 * 1024
-MAX_SUPPORTED_RECORDS = 64
+MAX_SUPPORTED_BYTES = 25 * 1024 * 1024
+MAX_SUPPORTED_RECORDS = 10_000
 MAX_SUPPORTED_SAMPLES = 8
+_SITE_COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 
 
 @dataclass(frozen=True)
@@ -31,7 +37,7 @@ class SupportedVCFResult:
     reference_sha256: str | None = None
 
 
-class _IndexedFasta:
+class IndexedFasta:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.index: dict[str, tuple[int, int, int, int]] = {}
@@ -41,13 +47,21 @@ class _IndexedFasta:
                 if len(fields) >= 5:
                     self.index[fields[0]] = tuple(map(int, fields[1:5]))  # type: ignore[assignment]
 
-    def sequence(self, chrom: str, pos: int, length: int) -> str:
+    def _entry(self, chrom: str) -> tuple[int, int, int, int]:
         alias = chrom.removeprefix("chr")
-        choices = (chrom, alias, f"chr{alias}", "MT" if alias == "M" else "M")
+        choices = (chrom, alias, f"chr{alias}")
+        if alias in {"M", "MT"}:
+            choices += ("MT", "chrMT", "M", "chrM")
         entry = next((self.index[name] for name in choices if name in self.index), None)
         if entry is None:
             raise ValueError(f"GRCh38 FASTA has no primary contig for {chrom}")
-        contig_length, offset, line_bases, line_width = entry
+        return entry
+
+    def contig_length(self, chrom: str) -> int:
+        return self._entry(chrom)[0]
+
+    def sequence(self, chrom: str, pos: int, length: int) -> str:
+        contig_length, offset, line_bases, line_width = self._entry(chrom)
         if pos < 1 or pos + length - 1 > contig_length or line_bases <= 0:
             raise ValueError(f"{chrom}:{pos} falls outside the GRCh38 FASTA contig")
         pieces: list[bytes] = []
@@ -106,6 +120,14 @@ def validate_supported_vcf(
 
     if len(source) > max_bytes:
         return _rejected("file_too_large", f"VCF exceeds {max_bytes} bytes")
+    if source.startswith(b"\x1f\x8b"):
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(source)) as compressed:
+                source = compressed.read(max_bytes + 1)
+        except (OSError, EOFError, zlib.error):
+            return _rejected("invalid_gzip", "The gzip VCF is malformed or truncated")
+        if len(source) > max_bytes:
+            return _rejected("file_too_large", f"Decompressed VCF exceeds {max_bytes} bytes")
     try:
         lines = source.decode("utf-8").splitlines()
     except UnicodeDecodeError:
@@ -124,23 +146,30 @@ def validate_supported_vcf(
         for line in lines[:column_index]
         if line.lower().startswith(("##reference=", "##assembly="))
     ]
-    if not references or any("grch38" not in value.lower() for value in references):
+    if not references or any(_canonical_assembly(value) != "GRCh38" for value in references):
         return _rejected(
             "unsupported_build",
             "This research profile requires a GRCh38 reference header and matching REF alleles; "
             "changing a header is not liftover",
         )
     header = lines[column_index].split("\t")
-    if header[:9] != ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"]:
-        return _rejected("malformed_header", "VCF requires nine standard columns through FORMAT")
+    sites_only = header == _SITE_COLUMNS
+    if not sites_only and header[:9] != [*_SITE_COLUMNS, "FORMAT"]:
+        return _rejected(
+            "malformed_header", "VCF requires eight site columns and FORMAT for samples"
+        )
     sample_ids = tuple(header[9:])
-    if not 1 <= len(sample_ids) <= MAX_SUPPORTED_SAMPLES:
-        return _rejected("sample_count_unsupported", "VCF must contain 1-8 sample columns")
+    if not sites_only and not 1 <= len(sample_ids) <= MAX_SUPPORTED_SAMPLES:
+        return _rejected("sample_count_unsupported", "VCF must contain zero or 1-8 sample columns")
     if len(set(sample_ids)) != len(sample_ids) or any(
         _SAMPLE.fullmatch(sample) is None for sample in sample_ids
     ):
         return _rejected("invalid_sample_ids", "VCF sample identifiers must be unique and safe")
-    if selected_sample is None:
+    if sites_only:
+        if selected_sample not in {None, "sites-only"}:
+            return _rejected("sample_not_in_vcf", "This sites-only VCF has no sample columns")
+        selected_sample = "sites-only"
+    elif selected_sample is None:
         if len(sample_ids) != 1:
             return _rejected(
                 "sample_selection_required",
@@ -148,20 +177,23 @@ def validate_supported_vcf(
                 sample_ids=sample_ids,
             )
         selected_sample = sample_ids[0]
-    if selected_sample not in sample_ids:
+    if not sites_only and selected_sample not in sample_ids:
         return _rejected(
             "sample_not_in_vcf",
             "Selected sample is absent from the VCF header",
             sample_ids=sample_ids,
         )
     try:
-        reference = _IndexedFasta(fasta_path)
+        if not fasta_path.is_file():
+            raise FileNotFoundError
+        reference = IndexedFasta(fasta_path)
     except (OSError, UnicodeError, ValueError):
         return _rejected(
             "reference_unavailable", "The indexed local GRCh38 FASTA is unavailable or invalid"
         )
-    projected = [*lines[:column_index], "\t".join([*header[:9], selected_sample])]
-    selected_index = 9 + sample_ids.index(selected_sample)
+    projected_header = header if sites_only else [*header[:9], selected_sample]
+    projected = [*lines[:column_index], "\t".join(projected_header)]
+    selected_index = 9 + sample_ids.index(selected_sample) if not sites_only else 0
     source_count = retained = omitted_reference = omitted_nocall = 0
     for line_index, line in enumerate(lines[column_index + 1 :], start=column_index + 2):
         if not line:
@@ -183,7 +215,7 @@ def validate_supported_vcf(
                 "Record column count differs from header",
                 line_number=line_index,
             )
-        chrom, pos_text, _id, ref, alt, _qual, filter_value, _info, format_text = fields[:9]
+        chrom, pos_text, _id, ref, alt, _qual, filter_value, _info = fields[:8]
         if chrom.removeprefix("chr") not in _CONTIGS:
             return _rejected(
                 "unsupported_contig", f"Unsupported contig: {chrom}", line_number=line_index
@@ -238,7 +270,12 @@ def validate_supported_vcf(
                 f"({observed_ref}); changing a header is not liftover",
                 line_number=line_index,
             )
-        formats = format_text.split(":")
+        fields[3], fields[4] = ref.upper(), alt.upper()
+        if sites_only:
+            projected.append("\t".join(fields))
+            retained += 1
+            continue
+        formats = fields[8].split(":")
         if "GT" not in formats:
             return _rejected(
                 "missing_genotype", "Every record requires FORMAT/GT", line_number=line_index
@@ -258,7 +295,6 @@ def validate_supported_vcf(
         if state == "nocall":
             omitted_nocall += 1
             continue
-        fields[3], fields[4] = ref.upper(), alt.upper()
         projected.append("\t".join([*fields[:9], fields[selected_index]]))
         retained += 1
     if source_count == 0:
@@ -272,9 +308,12 @@ def validate_supported_vcf(
             source_record_count=source_count,
         )
     digest = hashlib.sha256()
-    with fasta_path.open("rb") as reference_file:
-        for chunk in iter(lambda: reference_file.read(1024 * 1024), b""):
-            digest.update(chunk)
+    try:
+        with fasta_path.open("rb") as reference_file:
+            for chunk in iter(lambda: reference_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return _rejected("reference_unavailable", "Could not read the local GRCh38 FASTA")
     return SupportedVCFResult(
         accepted=True,
         code="accepted",

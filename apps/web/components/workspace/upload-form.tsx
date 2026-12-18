@@ -72,7 +72,7 @@ export function UploadForm({placement = "workspace"}: {placement?: "workspace" |
       <form onSubmit={(event) => { event.preventDefault(); void submit(new FormData(event.currentTarget)); }} aria-busy={busy}>
         <label>
           <span>GRCh38 VCF</span>
-          <input name="file" type="file" accept=".vcf,text/vcf,text/plain" required />
+          <input name="file" type="file" accept={scientificProfile === "research-grch38-v1" ? ".vcf,.vcf.gz,.vcf.bgz" : ".vcf"} required />
         </label>
         <label>
           <span>Declared assembly</span>
@@ -90,12 +90,13 @@ export function UploadForm({placement = "workspace"}: {placement?: "workspace" |
           </select>
         </label>
         {scientificProfile === "research-grch38-v1" ? <>
-          <label><span>Selected sample</span><input name="sample_id" type="text" placeholder="Required for multiple sample columns" /></label>
+          <label><span>Selected sample</span><input name="sample_id" type="text" placeholder="Required only for multisample VCFs" /></label>
           <label><span>Variant origin</span><select name="variant_origin" defaultValue="germline_technical">
             <option value="germline_technical">Germline / technical benchmark</option>
             <option value="somatic_unverified">Somatic (user-declared, unverified)</option>
           </select></label>
-          <small>VCFv4.2/4.3, GRCh38 REF-matched, ≤1 MiB and 1–64 records. PASS biallelic SNVs and simple indels only. Mutation-context spectra for germline inputs are technical outputs, not somatic signatures.</small>
+          <small>VCF 4.2 or 4.3, plain or gzip-compressed. Up to 25 MiB after decompression and 10,000 records. Use GRCh38, PASS biallelic SNVs or simple indels, and up to eight sample columns. Sites-only files are accepted.</small>
+          <small>Germline mutation-context spectra are technical benchmarks. Somatic origin is user-declared.</small>
         </> : null}
         {scientificProfile === "sigprofiler-grch38-edccbea6b" ? <small>This opt-in profile uses a pinned SigProfiler development commit. It retains the notebook Carbon coordinate defect and GRCh37/GRCh38 conflict; results remain provisional.</small> : null}
         <button className="secondary-button" disabled={busy} type="submit">{busy ? "Submitting…" : "Validate & queue"}</button>
