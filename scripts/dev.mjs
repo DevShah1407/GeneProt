@@ -1,12 +1,14 @@
 import {spawn} from "node:child_process";
-import {delimiter, join} from "node:path";
+import {delimiter, join, resolve} from "node:path";
 import process from "node:process";
 
 const repositoryRoot = process.cwd();
+const namedConfig = process.env.GENEPROT_ENV_FILE
+  ?? (process.argv.includes("--research") ? ".env.research" : undefined);
 try {
-  process.loadEnvFile(join(repositoryRoot, ".env"));
+  process.loadEnvFile(resolve(repositoryRoot, namedConfig ?? ".env"));
 } catch (error) {
-  if (error.code !== "ENOENT") throw error;
+  if (error.code !== "ENOENT" || namedConfig) throw error;
 }
 
 const pythonSourcePath = [
@@ -16,6 +18,17 @@ const pythonSourcePath = [
 ].filter(Boolean).join(delimiter);
 
 const serviceEnvironment = {...process.env, PYTHONPATH: pythonSourcePath};
+if (namedConfig) serviceEnvironment.GENEPROT_ENV_FILE = resolve(repositoryRoot, namedConfig);
+if (process.env.GENEPROT_JAVA_BIN_DIR) {
+  serviceEnvironment.PATH = [
+    resolve(repositoryRoot, process.env.GENEPROT_JAVA_BIN_DIR),
+    process.env.PATH,
+  ].filter(Boolean).join(delimiter);
+}
+const localPython = process.env.GENEPROT_PYTHON;
+const pythonService = (module, entryPoint) => localPython
+  ? {command: resolve(repositoryRoot, localPython), args: ["-m", module]}
+  : {command: "uv", args: ["run", entryPoint]};
 
 const services = [
   {
@@ -23,12 +36,13 @@ const services = [
     command: process.execPath,
     args: [
       join(repositoryRoot, "apps/web/node_modules/next/dist/bin/next"),
-      "dev", "-H", "127.0.0.1", "-p", process.env.GENEPROT_WEB_PORT ?? "3000",
+      "dev", ...(process.env.GENEPROT_WEBPACK === "1" ? ["--webpack"] : []),
+      "-H", "127.0.0.1", "-p", process.env.GENEPROT_WEB_PORT ?? "3000",
     ],
     cwd: join(repositoryRoot, "apps/web"),
   },
-  {name: "api", command: "uv", args: ["run", "geneprot-api"], cwd: repositoryRoot},
-  {name: "worker", command: "uv", args: ["run", "geneprot-worker"], cwd: repositoryRoot},
+  {name: "api", ...pythonService("geneprot.app", "geneprot-api"), cwd: repositoryRoot},
+  {name: "worker", ...pythonService("geneprot_worker.worker", "geneprot-worker"), cwd: repositoryRoot},
 ];
 
 const children = services.map((service) => {

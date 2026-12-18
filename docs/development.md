@@ -11,6 +11,15 @@ pnpm dev
 
 Open `http://127.0.0.1:3000`. The Next.js server proxies `/api` to the FastAPI service on port 8000. The Python worker reads queued jobs from SQLite and writes run artifacts under `runtime/`.
 
+For an existing scientific installation, copy `.env.research.example` to
+`.env.research` and fill in the local asset paths. Start all three services
+from the main checkout with `node scripts/dev.mjs --research`. The launcher uses this file
+for the web app, API, and worker. It can use an already provisioned Python
+interpreter via `GENEPROT_PYTHON` and add an existing Java bin directory via
+`GENEPROT_JAVA_BIN_DIR`. Keep the database, upload directory, and artifact
+directory together when relocating a saved run. Leave both live evidence
+services disabled for sensitive inputs unless the derived gene lists can be shared.
+
 See `.env.example` for local paths to the indexed GRCh38 reference, SigProfiler references, SnpEff and Carbon resources. Provision these separately before running the corresponding analysis stages. Keep credentials, uploaded genomes and run artifacts local.
 
 On macOS, keep scientific dependencies in a local folder outside iCloud Drive or

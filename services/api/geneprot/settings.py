@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -11,10 +12,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from geneprot.scientific_profiles import ScientificProfile
 
 
+def local_env_file() -> Path:
+    return Path(os.getenv("GENEPROT_ENV_FILE", ".env")).expanduser().resolve()
+
+
 def load_local_env() -> None:
     """Expose the local .env to resource gates and subprocesses without overriding the host."""
 
-    load_dotenv(Path.cwd() / ".env", override=False)
+    load_dotenv(local_env_file(), override=False)
 
 
 class Settings(BaseSettings):

@@ -10,11 +10,11 @@ from geneprot.routes.demo import router as demo_router
 from geneprot.routes.exports import router as exports_router
 from geneprot.routes.results import router as results_router
 from geneprot.routes.runs import router as runs_router
-from geneprot.settings import Settings, load_local_env
+from geneprot.settings import Settings, load_local_env, local_env_file
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    configured = settings or Settings()
+    configured = settings or Settings(_env_file=local_env_file())
     configured.ensure_runtime_directories()
     app = FastAPI(
         title="GeneProt Research API",
@@ -48,10 +48,14 @@ app = create_app()
 
 
 def main() -> None:
-    settings = Settings()
+    settings = app.state.settings
     uvicorn.run(
-        "geneprot.app:app",
+        app,
         host=settings.api_host,
         port=settings.api_port,
         reload=False,
     )
+
+
+if __name__ == "__main__":
+    main()
