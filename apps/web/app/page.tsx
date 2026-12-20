@@ -9,7 +9,8 @@ import {getRun, type RunCounts} from "@/lib/api";
 const archivedRunId = "archived-tcga-cs-6668-01a";
 // Public reference cases documented in the scientific audits. Never substitute
 // these records for a submitted VCF; only expose records that exist locally.
-const reviewedRuns = [
+const reviewedRuns: {id: string; label: string; sample: string; profile: string; report?: boolean}[] = [
+  {id: "e2a878f2b7dc48caa3f066273fd47bc2", label: "HG005 · completed enrichment and interactions report", sample: "HG005", profile: "research-grch38-v1", report: true},
   {id: "110bff5549954dfd9a6ef9065709e68b", label: "HG005 · 64-SNV excerpt", sample: "HG005", profile: "research-grch38-v1"},
   {id: "09fdb68fb08948838979d506a116402d", label: "HG002 · 32-record excerpt", sample: "HG002", profile: "research-grch38-v1"},
   {id: "c409c3cf27b54b79a450b8a63c5562ea", label: "HG005 · single-record excerpt", sample: "HG005", profile: "research-grch38-v1"},
@@ -29,6 +30,11 @@ const unavailableCounts: RunCounts = {
 export default async function HomePage() {
   const [result, ...saved] = await Promise.all([getRun(archivedRunId), ...reviewedRuns.map((run) => getRun(run.id))]);
   const counts = result.ok ? result.run.counts : unavailableCounts;
+  const savedExamples = saved.flatMap((item, index) => {
+    const {id, sample, profile, label, report} = reviewedRuns[index];
+    if (!item.ok || item.run.id !== id || item.run.sampleId !== sample || item.run.scientificProfile !== profile || (report && item.run.status !== "completed")) return [];
+    return [{run: item.run, label, href: `/workspace/${id}${report ? "/report" : ""}`}];
+  });
 
   return (
     <main id="main-content">
@@ -110,13 +116,13 @@ export default async function HomePage() {
             <span>Profile / notebook-v2-archived</span>
             <span>Counts / source preserved</span>
           </div>
-          {saved.some((item, index) => item.ok && item.run.id === reviewedRuns[index].id) ? <section className="saved-runs" aria-label="Saved computed examples">
+          {savedExamples.length > 0 ? <section className="saved-runs" aria-label="Saved computed examples">
             <h2>Saved computed examples</h2>
             <p>Open existing local evidence without starting another analysis. GIAB germline excerpts test execution, not somatic cancer findings.</p>
-            {saved.map((item, index) => item.ok && item.run.id === reviewedRuns[index].id && item.run.sampleId === reviewedRuns[index].sample && item.run.scientificProfile === reviewedRuns[index].profile ? <Link key={item.run.id} href={`/workspace/${item.run.id}`}>
-              <strong>{reviewedRuns[index].label}</strong><span aria-hidden="true">↗</span>
-              <small>{item.run.status.replaceAll("_", " ")} · {item.run.counts.inputRecords} input {item.run.counts.inputRecords === 1 ? "record" : "records"} · {item.run.scientificProfile === "research-grch38-v1" ? "Corrected research profile" : "Historical coordinates / development SigProfiler"}</small>
-            </Link> : null)}
+            {savedExamples.map(({run, label, href}) => <Link key={run.id} href={href}>
+              <strong>{label}</strong><span aria-hidden="true">↗</span>
+              <small>{run.status.replaceAll("_", " ")} · {run.counts.inputRecords} input {run.counts.inputRecords === 1 ? "record" : "records"} · {run.scientificProfile === "research-grch38-v1" ? "Corrected research profile" : "Historical coordinates / development SigProfiler"}</small>
+            </Link>)}
           </section> : null}
         </div>
       </section>
