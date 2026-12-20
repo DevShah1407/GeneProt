@@ -8,6 +8,22 @@ import pytest
 from geneprot.db import Database, _apply_migration
 
 
+def test_migration_rechecks_version_after_acquiring_write_lock(tmp_path: Path) -> None:
+    path = tmp_path / "concurrent.sqlite3"
+    with (
+        sqlite3.connect(path, isolation_level=None) as first,
+        sqlite3.connect(path, isolation_level=None) as second,
+    ):
+        first.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT)"
+        )
+        script = "CREATE TABLE runs (id TEXT); ALTER TABLE runs ADD COLUMN sample TEXT;"
+        _apply_migration(first, 1, script)
+        _apply_migration(second, 1, script)
+        assert second.execute("SELECT version FROM schema_migrations").fetchall() == [(1,)]
+        assert [row[1] for row in second.execute("PRAGMA table_info(runs)")] == ["id", "sample"]
+
+
 def test_failed_schema_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
     connection = sqlite3.connect(tmp_path / "rollback.sqlite3", isolation_level=None)
     connection.execute(

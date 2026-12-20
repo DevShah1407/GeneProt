@@ -338,10 +338,23 @@ def run_snpeff(input_vcf: Path, output_vcf: Path) -> dict[str, str]:
             cwd=output_vcf.parent,
             check=False,
         )
+    diagnostic = completed.stderr.decode(errors="replace")[-1000:]
     if completed.returncode:
+        raise RuntimeError(f"SnpEff exited with {completed.returncode}: {diagnostic}")
+
+    with input_vcf.open("rb") as source, output_vcf.open("rb") as annotated:
+        expected = sum(bool(line.strip()) and not line.startswith(b"#") for line in source)
+        has_header = False
+        observed = 0
+        for line in annotated:
+            if line.startswith(b"#CHROM\t"):
+                has_header = True
+            elif line.strip() and not line.startswith(b"#"):
+                observed += 1
+    if not has_header or observed != expected:
         raise RuntimeError(
-            f"SnpEff exited with {completed.returncode}: "
-            + completed.stderr.decode(errors="replace")[-1000:]
+            f"SnpEff expected {expected} VCF records and a #CHROM header, "
+            f"received {observed} records (header present: {has_header}). {diagnostic}"
         )
     return {"database": database, "command": " ".join([*command[:-1], "<validated-vcf>"])}
 

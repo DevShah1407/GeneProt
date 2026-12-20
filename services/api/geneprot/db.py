@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,13 +13,27 @@ def _apply_migration(connection: sqlite3.Connection, version: int, script: str) 
     """Commit a schema change and its version marker as one SQLite transaction."""
 
     try:
-        connection.executescript(
-            "BEGIN IMMEDIATE;\n"
-            + script
-            + "\nINSERT INTO schema_migrations(version, applied_at) "
-            + f"VALUES ({version}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));\n"
-            + "COMMIT;"
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
+        ).fetchone():
+            connection.commit()
+            return
+
+        # executescript commits any open transaction before running SQL.
+        start = 0
+        for end, character in enumerate(script, start=1):
+            if character == ";" and sqlite3.complete_statement(script[start:end]):
+                connection.execute(script[start:end])
+                start = end
+        if script[start:].strip():
+            connection.execute(script[start:])
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) "
+            "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            (version,),
         )
+        connection.commit()
     except Exception:
         if connection.in_transaction:
             connection.execute("ROLLBACK")
@@ -34,9 +49,24 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, isolation_level=None, timeout=5)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
-        connection.execute("PRAGMA busy_timeout = 5000")
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            # SQLite can return BUSY immediately when two connections enable WAL.
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    connection.execute("PRAGMA journal_mode = WAL").close()
+                    break
+                except sqlite3.OperationalError as error:
+                    if (
+                        error.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                        or time.monotonic() >= deadline
+                    ):
+                        raise
+                    time.sleep(0.05)
+        except Exception:
+            connection.close()
+            raise
         return connection
 
     @contextmanager
